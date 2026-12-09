@@ -1,0 +1,29 @@
+version: "3.9"
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: natiir
+      POSTGRES_PASSWORD: natiir
+      POSTGRES_DB: natiir
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  backend:
+    build: ./backend
+    env_file: .env
+    ports: ["8000:8000"]
+    depends_on: [db]
+
+  frontend:
+    build: ./frontend
+    ports: ["5173:80"]
+    depends_on: [backend]
+
+  admin:
+    build: ./admin
+    ports: ["5174:80"]
+    depends_on: [backend]
+
+volumes:
+  pgdata:
