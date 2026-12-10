@@ -1,15 +1,16 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import make_url
 
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.api.v1.router import api_router
-from app.services.storage import UPLOAD_DIR
+from app.services.storage import UPLOAD_DIR, StorageError
 import app.models  # noqa: F401  (register all models)
 
 logger = logging.getLogger("uvicorn.error")
@@ -36,6 +37,17 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Total-Count"],
 )
+
+
+@app.exception_handler(StorageError)
+async def storage_error_handler(request: Request, exc: StorageError):
+    # Log the real cause (e.g. a Cloudinary auth error) but keep the response generic.
+    logger.error("Storage error: %s | cause: %r", exc, exc.__cause__)
+    return JSONResponse(
+        status_code=502,
+        content={"detail": "Could not store the file. Please try again."},
+    )
+
 
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 

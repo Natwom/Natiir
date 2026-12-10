@@ -1,151 +1,167 @@
-import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Users, TrendingUp, CheckCircle2, Wallet, PlusCircle, Search, Receipt } from 'lucide-react'
-import { useLandlordLeases } from '../../hooks/useListerData'
-import { kes } from '../../utils/listerStats'
-import { sum } from '../../utils/dashStats'
-import { leaseHealth } from '../../utils/leases'
+import { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'react-toastify'
+import { ArrowLeft, Camera, Video, Upload, Trash2, Loader2 } from 'lucide-react'
+import client from '../../api/client'
 import ListerLayout from '../../components/lister/ListerLayout'
-import { Kpi, EmptyBox, Pill } from '../../components/dash/ui'
-import LeaseModal from '../../components/dash/LeaseModal'
-import RecordPaymentModal from '../../components/dash/RecordPaymentModal'
+import { errorText } from '../../utils/errors'
+import {
+  MAX_IMAGES, MAX_IMAGE_MB, MAX_VIDEO_MB, checkImages, checkVideo, mediaUrl,
+} from '../../utils/media'
 
-const TABS = [
-  ['all', 'All'], ['overdue', 'Overdue'], ['due', 'Due this month'], ['paid', 'Paid up'], ['ended', 'Ended'],
-]
-const group = (l) => {
-  const k = leaseHealth(l).key
-  return k === 'partial' ? 'due' : k
-}
+export default function ManageMedia() {
+  const params = useParams()
+  const id = params.id ?? params.propertyId ?? params.propId
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
 
-export default function Leases() {
-  const navigate = useNavigate()
-  const leasesQ = useLandlordLeases(true)
-  const [tab, setTab] = useState('all')
-  const [q, setQ] = useState('')
-  const [newLease, setNewLease] = useState(false)
-  const [payId, setPayId] = useState(null)
-
-  const leases = useMemo(() => leasesQ.data || [], [leasesQ.data])
-  const active = leases.filter((l) => l.status === 'active')
-  const rentRoll = sum(active, (l) => l.rent_amount)
-  const collected = sum(active, (l) => l.paid_this_period)
-  const owed = sum(active, (l) => Math.max(l.balance, 0))
-  const period = leases[0]?.period
-
-  const counts = useMemo(() => {
-    const c = { all: leases.length, overdue: 0, due: 0, paid: 0, ended: 0 }
-    leases.forEach((l) => { c[group(l)] += 1 })
-    return c
-  }, [leases])
-
-  const shown = leases.filter((l) => {
-    if (tab !== 'all' && group(l) !== tab) return false
-    const term = q.trim().toLowerCase()
-    if (!term) return true
-    return [l.tenant_name, l.tenant_phone, l.property_title].filter(Boolean).some((s) => s.toLowerCase().includes(term))
+  const propQ = useQuery({
+    queryKey: ['property-media', id],
+    queryFn: async () => (await client.get(`/properties/${id}`)).data,
+    enabled: Boolean(id),
   })
 
-  const payLease = leases.find((l) => l.lease_id === payId)
+  const prop = propQ.data
+  const images = prop?.images || []
+
+  const refresh = async () => {
+    await propQ.refetch()
+    qc.invalidateQueries({ queryKey: ['my-properties'] })
+  }
+
+  const run = async (fn, okMsg) => {
+    setBusy(true)
+    try {
+      await fn()
+      toast.success(okMsg)
+      await refresh()
+    } catch (e) {
+      toast.error(errorText(e, 'Upload failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addImages = (e) => {
+    const res = checkImages(e.target.files, images.length)
+    e.target.value = ''
+    if (res.error) return toast.error(res.error)
+    if (!res.files.length) return
+    run(async () => {
+      const fd = new FormData()
+      res.files.forEach((f) => fd.append('files', f))
+      await client.post(`/properties/${id}/images`, fd)
+    }, 'Photos uploaded')
+  }
+
+  const removeImage = (imageId) => {
+    if (!window.confirm('Remove this photo?')) return
+    run(() => client.delete(`/properties/${id}/images/${imageId}`), 'Photo removed')
+  }
+
+  const addVideo = (e) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    const res = checkVideo(f)
+    if (res.error) return toast.error(res.error)
+    run(async () => {
+      const fd = new FormData()
+      fd.append('file', res.file)
+      await client.post(`/properties/${id}/video`, fd)
+    }, 'Video uploaded')
+  }
+
+  const removeVideo = () => {
+    if (!window.confirm('Remove the video?')) return
+    run(() => client.delete(`/properties/${id}/video`), 'Video removed')
+  }
 
   return (
     <ListerLayout
-      title="Leases and rent"
-      subtitle="Your tenants, what they have paid and what is still owed"
-      actions={<button className="btn-primary" onClick={() => setNewLease(true)}><PlusCircle size={18} /> New lease</button>}
+      title="Photos and video"
+      subtitle={prop ? prop.title : 'Manage the media for this listing'}
+      actions={
+        <Link to="/dashboard/landlord/properties" className="btn-outline">
+          <ArrowLeft size={16} /> My properties
+        </Link>
+      }
     >
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi icon={Users} label="Active tenants" value={leasesQ.isLoading ? '—' : active.length} />
-        <Kpi icon={TrendingUp} tone="blue" label="Monthly rent roll" value={leasesQ.isLoading ? '—' : kes(rentRoll)} />
-        <Kpi icon={CheckCircle2} tone="green" label={`Collected${period ? ` (${period})` : ' this month'}`} value={leasesQ.isLoading ? '—' : kes(collected)} />
-        <Kpi icon={Wallet} tone={owed > 0 ? 'red' : 'green'} label="Total owed, all months" value={leasesQ.isLoading ? '—' : kes(owed)} />
-      </div>
-
-      {leasesQ.isError ? (
-        <div className="mt-6"><EmptyBox title="Could not load your leases" text="Check your connection and try again.">
-          <button className="btn-primary" onClick={() => leasesQ.refetch()}>Try again</button>
-        </EmptyBox></div>
-      ) : leasesQ.isLoading ? (
-        <div className="mt-6 h-48 animate-pulse rounded-2xl bg-gray-200" />
-      ) : leases.length === 0 ? (
-        <div className="mt-6">
-          <EmptyBox icon={Users} title="No tenants recorded yet"
-            text="Create a lease when someone rents one of your properties. The tenant does not need a NATIIR account. You can then record every rent payment and print receipts.">
-            <button className="btn-primary" onClick={() => setNewLease(true)}><PlusCircle size={16} /> Create your first lease</button>
-            <Link to="/dashboard/landlord/add" className="btn-outline">Add a property</Link>
-          </EmptyBox>
+      {propQ.isLoading ? (
+        <div className="h-48 animate-pulse rounded-2xl bg-gray-200" />
+      ) : propQ.isError || !prop ? (
+        <div className="card p-6 text-sm text-gray-600">
+          Could not load this property.{' '}
+          <button className="font-semibold text-navy underline" onClick={() => propQ.refetch()}>Try again</button>
         </div>
       ) : (
-        <>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter leases">
-              {TABS.map(([k, l]) => (
-                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-                  className={`rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
-                    tab === k ? 'border-navy bg-navy text-accent' : 'border-gray-200 bg-white text-gray-600 hover:border-navy'}`}>
-                  {l} <span className="opacity-60">{counts[k]}</span>
-                </button>
-              ))}
+        <div className="space-y-6">
+          <section className="card p-5 sm:p-6">
+            <div className="mb-4 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-accent"><Camera size={20} /></span>
+              <div>
+                <h2 className="font-bold text-navy">Photos</h2>
+                <p className="text-xs text-gray-500">
+                  Up to {MAX_IMAGES} photos, JPG, PNG or WebP, {MAX_IMAGE_MB} MB each. The first is the cover.
+                  Adding media to a published listing sends it back for review.
+                </p>
+              </div>
             </div>
-            <label className="relative ml-auto">
-              <span className="sr-only">Search tenants</span>
-              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input w-60 py-2 pl-9 text-sm" placeholder="Search tenant or property" value={q} onChange={(e) => setQ(e.target.value)} />
+
+            {images.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {images.map((img, i) => (
+                  <div key={img.id} className="relative">
+                    <img src={mediaUrl(img.url)} alt="" className="h-32 w-full rounded-lg object-cover" />
+                    {i === 0 && <span className="absolute left-1 top-1 rounded bg-accent px-1.5 text-[10px] font-bold text-navy">COVER</span>}
+                    <button type="button" aria-label="Remove photo" disabled={busy} onClick={() => removeImage(img.id)}
+                      className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-red-600 disabled:opacity-50">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-gray-400">No photos yet.</p>
+            )}
+
+            <label className={`mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-7 text-center transition hover:border-navy hover:bg-white ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+              {busy ? <Loader2 size={24} className="animate-spin text-gray-400" /> : <Upload size={24} className="text-gray-400" />}
+              <span className="mt-2 text-sm font-semibold text-navy">{busy ? 'Uploading…' : 'Click to add photos'}</span>
+              <span className="text-xs text-gray-400">{images.length} of {MAX_IMAGES} used</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={addImages} disabled={busy} className="sr-only" />
             </label>
-          </div>
+          </section>
 
-          <div className="card mt-4 overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
-                <tr>
-                  <th className="px-4 py-3">Tenant</th><th className="px-4 py-3">Property</th>
-                  <th className="px-4 py-3">Rent</th><th className="px-4 py-3">Balance</th>
-                  <th className="px-4 py-3">Status</th><th className="px-4 py-3" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {shown.map((l) => {
-                  const h = leaseHealth(l)
-                  return (
-                    <tr key={l.lease_id} className="cursor-pointer hover:bg-gray-50" onClick={() => navigate(`/dashboard/landlord/leases/${l.lease_id}`)}>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-gray-900">{l.tenant_name}</p>
-                        <p className="text-xs text-gray-500">{l.tenant_phone || 'No phone'}{!l.has_account && ' · no NATIIR account'}</p>
-                      </td>
-                      <td className="px-4 py-3">{l.property_title}</td>
-                      <td className="px-4 py-3">{kes(l.rent_amount)}</td>
-                      <td className={`px-4 py-3 font-semibold ${l.balance > 0 ? 'text-red-600' : l.balance < 0 ? 'text-green-700' : 'text-gray-400'}`}>
-                        {l.balance > 0 ? kes(l.balance) : l.balance < 0 ? `${kes(-l.balance)} ahead` : '—'}
-                      </td>
-                      <td className="px-4 py-3"><Pill tone={h.tone}>{h.label}</Pill></td>
-                      <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex justify-end gap-2">
-                          {l.status === 'active' && (
-                            <button className="rounded-lg border border-navy px-3 py-1.5 text-xs font-semibold text-navy hover:bg-navy hover:text-white"
-                              onClick={() => setPayId(l.lease_id)}>
-                              <Receipt size={13} className="mr-1 inline" /> Record payment
-                            </button>
-                          )}
-                          <Link to={`/dashboard/landlord/leases/${l.lease_id}`} className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:border-navy">Open</Link>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-                {shown.length === 0 && (
-                  <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-400">No leases match</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-3 text-xs text-gray-400">
-            Balance counts every month since the lease started, at the full monthly rent, minus everything paid. Positive means the tenant owes rent.
-          </p>
-        </>
+          <section className="card p-5 sm:p-6">
+            <div className="mb-4 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-accent"><Video size={20} /></span>
+              <div>
+                <h2 className="font-bold text-navy">Video (optional)</h2>
+                <p className="text-xs text-gray-500">One MP4, MOV or WebM video, up to {MAX_VIDEO_MB} MB.</p>
+              </div>
+            </div>
+
+            {prop.video_url && (
+              <div className="mb-4">
+                <video src={mediaUrl(prop.video_url)} controls className="max-h-64 w-full rounded-lg bg-black" />
+                <button type="button" disabled={busy} onClick={removeVideo} className="mt-1 text-xs text-red-600 disabled:opacity-50">
+                  Remove video
+                </button>
+              </div>
+            )}
+
+            <label className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center transition hover:border-navy hover:bg-white ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+              <Upload size={24} className="text-gray-400" />
+              <span className="mt-2 text-sm font-semibold text-navy">
+                {prop.video_url ? 'Click to replace the video' : 'Click to choose a video'}
+              </span>
+              <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={addVideo} disabled={busy} className="sr-only" />
+            </label>
+          </section>
+        </div>
       )}
-
-      {newLease && <LeaseModal onClose={() => setNewLease(false)} onCreated={(id) => navigate(`/dashboard/landlord/leases/${id}`)} />}
-      {payLease && <RecordPaymentModal lease={payLease} onClose={() => setPayId(null)} />}
     </ListerLayout>
   )
 }
