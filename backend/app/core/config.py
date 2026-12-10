@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     MPESA_PASSKEY: str = ""
     MPESA_CALLBACK_URL: str = "https://your-domain.com/api/v1/payments/callback"
 
+    # Cloudinary (uploads). Leave empty to store files on local disk (dev only).
+    CLOUDINARY_CLOUD_NAME: str = ""
+    CLOUDINARY_API_KEY: str = ""
+    CLOUDINARY_API_SECRET: str = ""
+    CLOUDINARY_FOLDER: str = "natiir/properties"
+
     # On Render set this as JSON, e.g. ["https://your-frontend.onrender.com"]
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:5174"]
 
