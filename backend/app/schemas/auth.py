@@ -7,6 +7,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=72)
     full_name: str = Field(min_length=1, max_length=255)
     roles: list[str] = Field(default_factory=lambda: ["buyer"])
+    accept_terms: bool = False
+    terms_version: str = ""
 
     @field_validator("phone", mode="before")
     @classmethod
