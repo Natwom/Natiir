@@ -10,6 +10,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.api.v1.router import api_router
+from app.services import storage
 from app.services.storage import UPLOAD_DIR, StorageError
 import app.models  # noqa: F401  (register all models)
 
@@ -21,6 +22,12 @@ async def lifespan(app: FastAPI):
     # Shows which DB host is in use (no password) so you can verify in the logs.
     url = make_url(settings.DATABASE_URL)
     logger.info("Database host: %s, db: %s", url.host, url.database)
+    logger.info(
+        "Upload storage: %s",
+        f"Cloudinary ({settings.CLOUDINARY_CLOUD_NAME})"
+        if storage.CLOUDINARY_ENABLED
+        else "LOCAL DISK (files are lost on every deploy)",
+    )
 
     # Auto-create tables; switch to Alembic migrations for real production use.
     Base.metadata.create_all(bind=engine)
